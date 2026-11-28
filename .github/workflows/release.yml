@@ -53,7 +53,7 @@ jobs:
       matrix:
         include:
           - { name: Linux,         os: ubuntu-22.04,     kind: linux }
-          - { name: macOS-arm64,   os: macos-14,         kind: mac, arch: arm64 }
+          - { name: macOS-arm64,   os: macos-15,         kind: mac, arch: arm64 }
           - { name: macOS-x64,     os: macos-15-intel,   kind: mac, arch: x86_64 }
           - { name: Windows,       os: windows-latest,   kind: windows }
 
