@@ -158,7 +158,11 @@ if [[ -z "$ISCC" ]]; then
   echo "Inno Setup 6 not found - skipping installer (https://jrsoftware.org/isdl.php)"
   exit 0
 fi
-"$ISCC" //Q "//DMyAppVersion=$VERSION" "//DMyAppSourceDir=$BUILD_DIR\\bin" installer.iss
+# The installer's file-version fields need a plain number:
+# "2.0-dev.abc1234" -> "2.0", "v2.1.0" -> "2.1.0".
+NUMERIC_VERSION="$(grep -oE '^[0-9]+(\.[0-9]+){0,3}' <<<"${VERSION#[vV]}" || true)"
+"$ISCC" //Q "//DMyAppVersion=$VERSION" "//DMyAppNumericVersion=${NUMERIC_VERSION:-0.0}" \
+  "//DMyAppSourceDir=$BUILD_DIR\\bin" installer.iss
 mv -f "installer_output/SubtitleGeneratorAI_Setup.exe" "dist/SubtitleGeneratorAI-Setup-$VERSION.exe"
 
 echo

@@ -6,6 +6,11 @@
 #ifndef MyAppVersion
   #define MyAppVersion "2.0"
 #endif
+; Windows file-version fields only accept numbers (a.b.c.d), so builds with a
+; text version such as "2.0-dev.abc1234" pass the numeric part separately.
+#ifndef MyAppNumericVersion
+  #define MyAppNumericVersion MyAppVersion
+#endif
 #ifndef MyAppSourceDir
   #define MyAppSourceDir "build-release\bin"
 #endif
@@ -56,11 +61,12 @@ LZMAUseSeparateProcess=yes
 WizardStyle=modern
 WizardSizePercent=100
 
-VersionInfoVersion={#MyAppVersion}
+VersionInfoVersion={#MyAppNumericVersion}
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName} Setup
 VersionInfoProductName={#MyAppName}
-VersionInfoProductVersion={#MyAppVersion}
+VersionInfoProductVersion={#MyAppNumericVersion}
+VersionInfoProductTextVersion={#MyAppVersion}
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

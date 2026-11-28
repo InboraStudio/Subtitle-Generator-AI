@@ -1,17 +1,40 @@
-# Builds Linux / macOS / Windows packages and attaches them to a GitHub Release.
+# Builds the Windows installer + portable zip, Linux AppImage and macOS DMGs.
 #
-#   git tag v2.1.0 && git push origin v2.1.0     -> builds + publishes the release
-#   Actions tab -> "Release" -> "Run workflow"    -> test build only (no release)
+#   Publish a release on GitHub (website "Draft a new release" -> Publish, or
+#   `gh release create v2.1.0 --generate-notes`)
+#                                   -> builds every platform and attaches the
+#                                      files to that release (any tag name)
+#   git tag v2.1.0 && git push origin v2.1.0
+#                                   -> creates the release, then the same
+#   Push to main / open a pull request
+#                                   -> CI build of every platform; files are
+#                                      downloadable from the run's "Artifacts"
+#   Actions tab -> "Release" -> "Run workflow"
+#                                   -> manual test build (no release)
 
 name: Release
 
 on:
+  release:
+    types: [published]
   push:
+    branches: [main]
     tags: ["v*"]
+    paths-ignore: ["**/*.md", "docs/**", "llms.txt", "LICENSE"]
+  pull_request:
+    paths-ignore: ["**/*.md", "docs/**", "llms.txt", "LICENSE"]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+# One run per release/tag/branch. A release published from the website with a
+# new v-tag can fire both "release" and "push tag"; the second run queues
+# behind the first and re-uploads identical files (--clobber), so it is safe.
+# Branch/PR builds are superseded by newer commits.
+concurrency:
+  group: build-${{ github.event.release.tag_name || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request' }}
 
 env:
   # Portable binaries: never compile ggml with -march=native on CI, or the app
@@ -37,11 +60,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Version from tag
+      # Release/tag builds use the tag's number (v2.1.0 -> 2.1.0). Tags that
+      # aren't a version (e.g. "Main", "beta") fall back to the CMake project
+      # version. Branch/PR builds get "<version>-dev.<sha>".
+      - name: Version
         shell: bash
+        env:
+          TAG: ${{ github.event.release.tag_name || (github.ref_type == 'tag' && github.ref_name) || '' }}
         run: |
-          V="${GITHUB_REF_NAME#v}"
-          [[ "$GITHUB_REF_TYPE" == tag ]] || V="0.0.0-dev"
+          BASE=$(sed -n 's/^project(SubtitleGeneratorAI VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          if [[ -n "$TAG" ]]; then
+            V="${TAG#[vV]}"
+            [[ "$V" =~ ^[0-9]+(\.[0-9]+){0,3}$ ]] || V="$BASE"
+          else
+            V="$BASE-dev.${GITHUB_SHA::7}"
+          fi
+          echo "Version: $V"
           echo "VERSION=$V" >> "$GITHUB_ENV"
 
       # third_party/whisper.cpp is a gitlink with no .gitmodules entry, so
@@ -145,21 +179,30 @@ jobs:
         shell: msys2 {0}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          [[ "$VERSION" == 0.0.0-dev ]] && export VERSION=
-          BUILD_DIR=build bash scripts/package-windows.sh
+        run: BUILD_DIR=build bash scripts/package-windows.sh
 
       # ------------------------------------------------------------ all
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
           path: dist/*
+          if-no-files-found: error
+          retention-days: ${{ (github.event_name == 'release' || github.ref_type == 'tag') && 90 || 14 }}
 
   release:
-    name: Publish GitHub Release
+    name: Attach files to GitHub Release
     needs: build
-    if: github.ref_type == 'tag'
+    # Runs for a published release or a pushed v-tag. Uses whatever platforms
+    # built successfully, so one broken platform doesn't block the others (the
+    # failed platform still shows red in the run).
+    if: ${{ !cancelled() && (github.event_name == 'release' || github.ref_type == 'tag') }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.event.release.tag_name || github.ref_name }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -167,9 +210,17 @@ jobs:
           merge-multiple: true
 
       - name: Checksums
-        run: cd dist && sha256sum * > SHA256SUMS.txt
+        run: |
+          ls -l dist
+          [[ -n "$(ls -A dist)" ]] || { echo "No platform built successfully"; exit 1; }
+          cd dist && sha256sum * > SHA256SUMS.txt
 
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: dist/*
-          generate_release_notes: true
+      # A pushed tag has no release yet: create it with auto-generated notes.
+      # A release published on the website already exists: just add the files.
+      - name: Create release if needed
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 \
+            || gh release create "$TAG" --verify-tag --generate-notes --title "$TAG"
+
+      - name: Upload files
+        run: gh release upload "$TAG" dist/* --clobber

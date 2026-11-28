@@ -410,17 +410,27 @@ After loading a model, the log line `Inference: GPU - <device>` confirms the GPU
 
 ### Making a release
 
-Push a version tag and GitHub Actions builds the Windows installer, portable zip, Linux
-AppImage and macOS DMGs, then publishes them with checksums:
+Releases build themselves. GitHub Actions ([`release.yml`](.github/workflows/release.yml))
+builds the Windows installer, portable zip, Linux AppImage and macOS DMGs (Apple Silicon and
+Intel) and attaches them, plus `SHA256SUMS.txt`, to the release. It takes about 30–45 minutes.
+Do either of these:
 
-```bash
-git tag v2.1.0
-git push origin v2.1.0
-```
+- **On the website:** *Releases → Draft a new release*, choose or create a tag (e.g.
+  `v2.1.0`), write notes, and press **Publish**. Don't upload files yourself; they are
+  added automatically.
+- **From the command line:**
 
-The tag **must start with `v`**. Releases created by hand on the GitHub website, or with
-tags such as `Main` or `beta`, don't run this workflow, so they get no Linux or macOS
-builds.
+  ```bash
+  git tag v2.1.0
+  git push origin v2.1.0      # creates the release with auto-generated notes
+  ```
+
+Use version tags like `v2.1.0`; the number becomes the app's version. Other tag names
+(e.g. `beta`) still build, using the version from `CMakeLists.txt`.
+
+Every push to `main` and every pull request also builds all platforms, so problems show up
+before release day. Those test builds are under the run's **Artifacts** in the
+[Actions tab](https://github.com/InboraStudio/Subtitle-Generator-AI/actions).
 
 ## Roadmap
 
