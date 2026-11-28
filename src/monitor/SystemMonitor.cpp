@@ -1,9 +1,10 @@
 #include "SystemMonitor.h"
 
 #ifdef Q_OS_WIN
+#include <windows.h>
+#include <dxgi.h>
 #include <pdh.h>
 #include <psapi.h>
-#include <windows.h>
 #else
 #include <QByteArray>
 #include <QDir>
@@ -42,6 +43,13 @@ SystemMonitor::~SystemMonitor() {
 #ifdef Q_OS_WIN
   if (m_cpuQuery)
     PdhCloseQuery(static_cast<PDH_HQUERY>(m_cpuQuery));
+  if (m_nvmlLib) {
+    auto shutdown = reinterpret_cast<int (*)()>(
+        GetProcAddress(static_cast<HMODULE>(m_nvmlLib), "nvmlShutdown"));
+    if (shutdown)
+      shutdown();
+    FreeLibrary(static_cast<HMODULE>(m_nvmlLib));
+  }
 #endif
 }
 
@@ -236,30 +244,74 @@ double SystemMonitor::queryGpu(bool &available, QString &name) {
   name.clear();
 
 #ifdef Q_OS_WIN
-#if defined(GGML_USE_CUDA)
+  // --- One-time GPU detection via DXGI (works for any GPU, no SDK needed) ---
   if (!m_gpuInitialized) {
-    if (nvmlInit() == NVML_SUCCESS) {
-      m_gpuInitialized = true;
-      char gpuName[NVML_DEVICE_NAME_BUFFER_SIZE];
-      nvmlDevice_t dev;
-      if (nvmlDeviceGetHandleByIndex(0, &dev) == NVML_SUCCESS) {
-        nvmlDeviceGetName(dev, gpuName, sizeof(gpuName));
-        m_gpuName = QString::fromLocal8Bit(gpuName);
+    m_gpuInitialized = true;
+
+    IDXGIFactory1 *factory = nullptr;
+    if (SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory1),
+                                     reinterpret_cast<void **>(&factory)))) {
+      // On laptops the integrated GPU is often adapter 0, so pick the
+      // hardware adapter with the most dedicated VRAM (the discrete card).
+      IDXGIAdapter1 *adapter = nullptr;
+      SIZE_T bestVram = 0;
+      for (UINT i = 0;
+           factory->EnumAdapters1(i, &adapter) != DXGI_ERROR_NOT_FOUND; ++i) {
+        DXGI_ADAPTER_DESC1 desc;
+        if (SUCCEEDED(adapter->GetDesc1(&desc)) &&
+            !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) &&
+            desc.VendorId != 0x1414 /* Microsoft Basic Render Driver */) {
+          if (m_gpuName.isEmpty() || desc.DedicatedVideoMemory > bestVram) {
+            bestVram = desc.DedicatedVideoMemory;
+            m_gpuName = QString::fromWCharArray(desc.Description);
+          }
+        }
+        adapter->Release();
+        adapter = nullptr;
+      }
+      factory->Release();
+    }
+
+    // --- Try loading NVML at runtime for utilisation (ships with every NVIDIA
+    //     driver; no CUDA Toolkit or compile-time SDK needed) ---
+    if (!m_gpuName.isEmpty()) {
+      HMODULE nvml = LoadLibraryW(L"nvml.dll");
+      if (nvml) {
+        auto nvmlInit =
+            reinterpret_cast<int (*)()>(GetProcAddress(nvml, "nvmlInit_v2"));
+        if (nvmlInit && nvmlInit() == 0) {
+          m_nvmlLib = nvml;
+          auto getHandle =
+              reinterpret_cast<int (*)(unsigned int, void **)>(
+                  GetProcAddress(nvml, "nvmlDeviceGetHandleByIndex_v2"));
+          m_nvmlGetUtilRates = reinterpret_cast<void *>(
+              GetProcAddress(nvml, "nvmlDeviceGetUtilizationRates"));
+          if (getHandle)
+            getHandle(0, &m_nvmlDevice);
+        } else {
+          FreeLibrary(nvml);
+        }
       }
     }
   }
-  if (m_gpuInitialized) {
-    nvmlDevice_t dev;
-    if (nvmlDeviceGetHandleByIndex(0, &dev) == NVML_SUCCESS) {
-      nvmlUtilization_t util;
-      if (nvmlDeviceGetUtilizationRates(dev, &util) == NVML_SUCCESS) {
-        available = true;
-        name = m_gpuName;
-        return static_cast<double>(util.gpu);
-      }
-    }
+
+  if (m_gpuName.isEmpty())
+    return 0.0;
+
+  available = true;
+  name = m_gpuName;
+
+  // Query live utilisation via NVML when available (NVIDIA only).
+  if (m_nvmlDevice && m_nvmlGetUtilRates) {
+    struct {
+      unsigned int gpu;
+      unsigned int memory;
+    } util = {};
+    auto fn =
+        reinterpret_cast<int (*)(void *, decltype(&util))>(m_nvmlGetUtilRates);
+    if (fn(m_nvmlDevice, &util) == 0)
+      return static_cast<double>(util.gpu);
   }
-#endif
   return 0.0;
 #elif defined(Q_OS_LINUX)
   if (!m_gpuInitialized) {

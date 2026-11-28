@@ -8,6 +8,7 @@
 #include <QThread>
 
 #ifdef WHISPER_AVAILABLE
+#include "ggml-backend.h"
 #include "whisper.h"
 #endif
 
@@ -47,6 +48,37 @@ bool TranscriptionEngine::loadModel(const QString &modelPath) {
     return false;
   }
   emit logMessage("Model loaded successfully");
+
+  // Report what ggml actually found, not what was requested: users with a
+  // GPU need to see whether this build can use it.
+  // Same rule as whisper_backend_init_gpu() with gpu_device = 0: the first
+  // GPU or iGPU in ggml's order (the Vulkan backend lists discrete cards
+  // first), so the name logged is the device actually used.
+  QString gpuDevice;
+  for (size_t i = 0; i < ggml_backend_dev_count(); ++i) {
+    ggml_backend_dev_t dev = ggml_backend_dev_get(i);
+    const auto type = ggml_backend_dev_type(dev);
+    if (type == GGML_BACKEND_DEVICE_TYPE_GPU ||
+        type == GGML_BACKEND_DEVICE_TYPE_IGPU) {
+      gpuDevice = QString("%1 (%2)").arg(
+          QString::fromUtf8(ggml_backend_dev_description(dev)),
+          QString::fromUtf8(ggml_backend_dev_name(dev)));
+      break;
+    }
+  }
+  if (!cparams.use_gpu) {
+    emit logMessage("Inference: CPU (GPU initialisation failed)");
+  } else if (!gpuDevice.isEmpty()) {
+    emit logMessage("Inference: GPU - " + gpuDevice);
+  } else {
+#if defined(GPU_BACKEND_CUDA) || defined(GPU_BACKEND_VULKAN) ||                \
+    defined(GPU_BACKEND_HIP) || defined(__APPLE__)
+    emit logMessage("Inference: CPU (no compatible GPU found - update your "
+                    "graphics driver)");
+#else
+    emit logMessage("Inference: CPU (this build has no GPU backend)");
+#endif
+  }
   return true;
 #else
   emit logMessage("WARNING: whisper.cpp not compiled in - using stub output");

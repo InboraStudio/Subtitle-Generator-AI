@@ -74,7 +74,10 @@ that must not be uploaded.
 | **Windows 10 / 11 (64-bit)** | [`SubtitleGeneratorAI-Setup-<version>.exe`](https://github.com/InboraStudio/Subtitle-Generator-AI/releases/latest) | One-click installer. No admin rights needed. |
 | Windows (no install) | [`SubtitleGeneratorAI-Windows-<version>-portable.zip`](https://github.com/InboraStudio/Subtitle-Generator-AI/releases/latest) | Unzip anywhere and run `SubtitleGeneratorAI.exe`. |
 | macOS (Apple Silicon / Intel) | [`.dmg`](https://github.com/InboraStudio/Subtitle-Generator-AI/releases/latest) | Metal GPU acceleration on Apple Silicon. |
-| Linux (x86-64) | [`.AppImage`](https://github.com/InboraStudio/Subtitle-Generator-AI/releases/latest) | `chmod +x` and run. |
+| Linux (x86-64) | [`.AppImage`](https://github.com/InboraStudio/Subtitle-Generator-AI/releases/latest) | `chmod +x` and run. Needs `ffmpeg` installed. |
+
+> If a release does not list a file for your platform yet, [build from source](#build-from-source) 
+> it is a few commands on Linux and macOS.
 
 **Nothing else to install.** The Windows installer bundles the Whisper engine, FFmpeg and
 every runtime library, so there are no "missing DLL" errors and no FFmpeg setup. On first
@@ -212,6 +215,20 @@ No GPU is required. On a modern CPU, small models transcribe faster than real ti
 demo above (five short clips, Tiny model) finished in 13 seconds including burning in the
 subtitles. A GPU (NVIDIA, AMD, Intel or Apple Silicon) makes the large models much faster.
 
+### Why isn't my NVIDIA GPU used? I installed the CUDA Toolkit / cuDNN.
+You don't need the CUDA Toolkit or cuDNN. Windows releases use **Vulkan**, which works on
+NVIDIA, AMD and Intel GPUs with just a normal, up-to-date graphics driver. Releases before
+v2.1 were built CPU-only, so update to the latest release. After loading a model the log
+shows the device in use, for example `Inference: GPU - NVIDIA GeForce RTX 4070 (Vulkan0)`.
+If it says `Inference: CPU`, update your graphics driver. A native CUDA build is also
+possible from source; see [GPU acceleration](#gpu-acceleration).
+
+### Is there a maximum video length?
+No. Hour-long videos work; time and disk space are the only costs. The app writes a
+temporary 16 kHz audio track (about 115 MB per hour) and, when burning subtitles in,
+re-encodes the whole video, which on a CPU can take roughly as long as the video itself.
+If burning in fails, the `.srt` is kept and the job shows FFmpeg's error message.
+
 ### Can I subtitle many videos at once?
 Yes. Add files or whole folders (subfolders are scanned too), then press Start. Increase
 **Parallel Jobs** in Settings to process several videos at the same time if you have
@@ -279,7 +296,9 @@ flowchart LR
 - A C++17 compiler: GCC 13+, Clang 15+ or MSVC 2022
 - Qt 6.8+ (Widgets, Core, Concurrent, Network)
 - FFmpeg at runtime (bundled automatically in Windows release builds)
-- whisper.cpp is pinned as `third_party/whisper.cpp`; release scripts fetch the exact commit
+- Internet access on the first configure: whisper.cpp is pinned as `third_party/whisper.cpp`,
+  and CMake downloads that exact commit automatically when the folder is empty (a fresh
+  `git clone` or the GitHub "Source code" archive)
 
 </details>
 
@@ -324,7 +343,7 @@ cmake --build build -j
 # Arch / CachyOS
 sudo pacman -S base-devel cmake ninja qt6-base ffmpeg
 # Debian / Ubuntu
-sudo apt install build-essential cmake ninja-build qt6-base-dev ffmpeg
+sudo apt install build-essential cmake ninja-build qt6-base-dev libgl1-mesa-dev ffmpeg
 # Fedora
 sudo dnf install gcc-c++ cmake ninja-build qt6-qtbase-devel ffmpeg
 
@@ -369,6 +388,26 @@ On macOS, Metal is enabled automatically  leave `GPU_BACKEND` at `none`. Vulkan 
 recommended choice for AMD and Intel GPUs: no vendor SDK, and recent hardware gets
 cooperative-matrix (tensor core) kernels through ggml.
 
+**Windows:** `scripts/package-windows.sh` / `build_installer.bat` build with Vulkan by
+default (`GPU_BACKEND=none` for CPU-only). Add the Vulkan build tools to MSYS2 first:
+
+```bash
+pacman -S mingw-w64-ucrt-x86_64-vulkan-headers mingw-w64-ucrt-x86_64-vulkan-loader \
+          mingw-w64-ucrt-x86_64-shaderc mingw-w64-ucrt-x86_64-spirv-headers
+```
+
+**CUDA on Windows** needs Visual Studio 2022 (MSVC), because `nvcc` does not work with the
+MinGW toolchain. Use CUDA Toolkit 12.8+ for RTX 50-series cards. From a
+*x64 Native Tools Command Prompt for VS 2022*, with Qt for MSVC installed:
+
+```bat
+cmake -S . -B build-cuda -G Ninja -DCMAKE_BUILD_TYPE=Release -DGPU_BACKEND=cuda ^
+      -DCMAKE_PREFIX_PATH=C:\Qt\6.8.3\msvc2022_64
+cmake --build build-cuda
+```
+
+After loading a model, the log line `Inference: GPU - <device>` confirms the GPU is in use.
+
 ### Making a release
 
 Push a version tag and GitHub Actions builds the Windows installer, portable zip, Linux
@@ -378,6 +417,10 @@ AppImage and macOS DMGs, then publishes them with checksums:
 git tag v2.1.0
 git push origin v2.1.0
 ```
+
+The tag **must start with `v`**. Releases created by hand on the GitHub website, or with
+tags such as `Main` or `beta`, don't run this workflow, so they get no Linux or macOS
+builds.
 
 ## Roadmap
 

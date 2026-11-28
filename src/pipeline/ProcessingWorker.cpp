@@ -103,17 +103,28 @@ void ProcessingWorker::run() {
     connect(&embedder, &VideoEmbedder::logMessage,
             [](const QString &msg) { LOG_INFO(msg); });
     connect(&embedder, &VideoEmbedder::progress, [this](int p) {
-      emit progress(m_job.id, 92 + p * 7 / 100, "Embedding");
+      emit progress(m_job.id, 90 + p * 9 / 100, "Embedding");
     });
-    if (m_job.embedSubtitles) {
-      emit progress(m_job.id, 90, "Embedding Hard Subtitles");
-      embedder.embed(m_job.inputPath, m_job.outputSrtPath,
-                     m_job.outputVideoPath, m_job, EmbedMode::HardSub);
-    } else {
-      // Generate soft sub (muxing tracks)
-      emit progress(m_job.id, 90, "Embedding Soft Subtitles");
-      embedder.embed(m_job.inputPath, m_job.outputSrtPath,
-                     m_job.outputVideoPath, m_job, EmbedMode::SoftSub);
+    QString embedError;
+    connect(&embedder, &VideoEmbedder::failed,
+            [&embedError](const QString &err) { embedError = err; });
+
+    emit progress(m_job.id, 90, "Embedding Hard Subtitles");
+    const bool embedded =
+        embedder.embed(m_job.inputPath, m_job.outputSrtPath,
+                       m_job.outputVideoPath, m_job, EmbedMode::HardSub);
+    if (!embedded) {
+      // The SRT is already written; say so, so the user knows what they have.
+      if (embedError.isEmpty())
+        embedError = "FFmpeg embed failed";
+      const QString msg =
+          QString("Subtitles saved to %1, but burning them into the video "
+                  "failed: %2")
+              .arg(QFileInfo(m_job.outputSrtPath).fileName(), embedError);
+      LOG_ERROR(QString("Job #%1: %2").arg(m_job.id).arg(msg));
+      QFile::remove(tempWav);
+      emit failed(m_job.id, msg);
+      return;
     }
   }
 

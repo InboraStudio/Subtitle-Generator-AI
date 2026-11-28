@@ -39,6 +39,27 @@ if [[ ! -f third_party/whisper.cpp/CMakeLists.txt ]]; then
   tar -xzf "$TARBALL" -C third_party/whisper.cpp --strip-components=1
 fi
 
+# ------------------------------------------------------------- GPU backend
+# Vulkan by default: it runs on NVIDIA, AMD and Intel GPUs with nothing but
+# the normal graphics driver (no CUDA Toolkit needed), and falls back to the
+# CPU on PCs without a Vulkan-capable GPU. CUDA cannot be built with this
+# MinGW toolchain (nvcc needs MSVC). Use GPU_BACKEND=none for a CPU-only build.
+GPU_BACKEND="${GPU_BACKEND:-vulkan}"
+echo "    GPU backend: $GPU_BACKEND"
+if [[ "$GPU_BACKEND" == vulkan ]]; then
+  missing=()
+  command -v glslc >/dev/null 2>&1 || missing+=(mingw-w64-ucrt-x86_64-shaderc)
+  [[ -f "${MINGW_PREFIX:-/ucrt64}/include/vulkan/vulkan.h" ]] \
+    || missing+=(mingw-w64-ucrt-x86_64-vulkan-headers mingw-w64-ucrt-x86_64-vulkan-loader)
+  [[ -d "${MINGW_PREFIX:-/ucrt64}/include/spirv" ]] \
+    || missing+=(mingw-w64-ucrt-x86_64-spirv-headers)
+  if (( ${#missing[@]} )); then
+    echo "ERROR: the Vulkan GPU build needs: pacman -S ${missing[*]}" >&2
+    echo "       (or run with GPU_BACKEND=none for a CPU-only build)" >&2
+    exit 1
+  fi
+fi
+
 # ---------------------------------------------------------------------- build
 step "Configuring"
 # GGML_NATIVE=OFF: never tune for the build machine's CPU, or the app dies
@@ -48,6 +69,7 @@ cmake -S . -B "$BUILD_DIR" -G Ninja \
   -DUSE_BUNDLED_WHISPER=ON \
   -DGGML_NATIVE=OFF \
   -DBUILD_SHARED_LIBS=OFF \
+  -DGPU_BACKEND="$GPU_BACKEND" \
   -DAPP_VERSION="$VERSION"
 
 step "Building"
@@ -56,6 +78,12 @@ cmake --build "$BUILD_DIR" -j
 # --------------------------------------------------------------------- deploy
 step "Bundling Qt and runtime DLLs"
 bash ./deploy.sh "$BIN/SubtitleGeneratorAI.exe"
+# ldd resolves vulkan-1.dll to System32 on PCs with a GPU driver, so deploy.sh
+# skips it. Ship the loader anyway: without it the app would not even start on
+# a PC with no Vulkan driver (it then simply runs on the CPU).
+if [[ "$GPU_BACKEND" == vulkan ]]; then
+  cp -f "${MINGW_PREFIX:-/ucrt64}/bin/vulkan-1.dll" "$BIN/"
+fi
 
 # --------------------------------------------------------------------- ffmpeg
 # The app looks for ffmpeg/ffprobe in <app>/bin first (FfmpegLocator).

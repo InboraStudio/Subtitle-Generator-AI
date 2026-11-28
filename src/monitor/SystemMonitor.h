@@ -43,6 +43,11 @@ private:
 #ifdef Q_OS_WIN
   void *m_cpuQuery = nullptr;
   void *m_cpuCounter = nullptr;
+  // Dynamic NVML for GPU utilisation (loaded at runtime from the NVIDIA driver,
+  // no CUDA Toolkit or compile-time SDK needed).
+  void *m_nvmlLib = nullptr;
+  void *m_nvmlDevice = nullptr;
+  void *m_nvmlGetUtilRates = nullptr;
 #else
   // Previous CPU tick sample (/proc/stat on Linux, host_statistics on
   // macOS), so CPU load is a delta between polls.

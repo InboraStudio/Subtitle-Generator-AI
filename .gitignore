@@ -12,4 +12,5 @@
 *.dll
 *.log
 /build-release/
+/build-*/
 /dist/

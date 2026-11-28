@@ -127,6 +127,52 @@ set(HEADERS
     src/ui/widgets/SubtitlePreview.h
 )
 
+# third_party/whisper.cpp is a gitlink without a .gitmodules entry, so a plain
+# `git clone` (or the GitHub "Source code" zip) leaves it empty. Fetch the
+# pinned commit at configure time so `cmake -S . -B build` just works.
+# Must match the gitlink (git ls-tree HEAD third_party/) and the Makefile.
+set(WHISPER_PINNED_COMMIT "642b5d3260e020c2fc6f34a9569d10ddd7672963")
+set(_whisper_dir "${CMAKE_SOURCE_DIR}/third_party/whisper.cpp")
+if(USE_BUNDLED_WHISPER AND NOT EXISTS "${_whisper_dir}/CMakeLists.txt")
+    set(_whisper_commit "${WHISPER_PINNED_COMMIT}")
+    find_package(Git QUIET)
+    if(GIT_FOUND)
+        execute_process(
+            COMMAND "${GIT_EXECUTABLE}" ls-tree HEAD third_party/whisper.cpp
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+            OUTPUT_VARIABLE _whisper_ls
+            ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE)
+        # "160000 commit <sha>\tthird_party/whisper.cpp"
+        if(_whisper_ls MATCHES "commit ([0-9a-f]+)")
+            string(LENGTH "${CMAKE_MATCH_1}" _sha_len)
+            if(_sha_len EQUAL 40)
+                set(_whisper_commit "${CMAKE_MATCH_1}")
+            endif()
+        endif()
+    endif()
+
+    set(_whisper_url
+        "https://github.com/ggml-org/whisper.cpp/archive/${_whisper_commit}.tar.gz")
+    set(_whisper_tar "${CMAKE_BINARY_DIR}/_deps/whisper-${_whisper_commit}.tar.gz")
+    message(STATUS "third_party/whisper.cpp is empty - fetching ${_whisper_commit}")
+    file(DOWNLOAD "${_whisper_url}" "${_whisper_tar}"
+         STATUS _whisper_dl TLS_VERIFY ON)
+    list(GET _whisper_dl 0 _whisper_dl_code)
+    if(NOT _whisper_dl_code EQUAL 0)
+        list(GET _whisper_dl 1 _whisper_dl_msg)
+        message(FATAL_ERROR
+            "Could not download whisper.cpp (${_whisper_dl_msg}).\n"
+            "Download ${_whisper_url} manually and extract it into "
+            "third_party/whisper.cpp, then configure again.")
+    endif()
+    set(_whisper_tmp "${CMAKE_BINARY_DIR}/_deps/whisper-src")
+    file(REMOVE_RECURSE "${_whisper_tmp}")
+    file(ARCHIVE_EXTRACT INPUT "${_whisper_tar}" DESTINATION "${_whisper_tmp}")
+    file(GLOB _whisper_extracted LIST_DIRECTORIES true "${_whisper_tmp}/whisper.cpp-*")
+    file(COPY "${_whisper_extracted}/" DESTINATION "${_whisper_dir}")
+    file(REMOVE_RECURSE "${_whisper_tmp}")
+endif()
+
 if(USE_BUNDLED_WHISPER)
     set(WHISPER_BUILD_TESTS OFF CACHE BOOL "Disable whisper tests" FORCE)
     set(WHISPER_BUILD_EXAMPLES OFF CACHE BOOL "Disable whisper examples" FORCE)
@@ -169,6 +215,15 @@ target_link_libraries(SubtitleGeneratorAI PRIVATE
 target_compile_definitions(SubtitleGeneratorAI PRIVATE
     APP_VERSION="${APP_VERSION}")
 
+# Let app code know which GPU backend was selected at build time.
+if(_gpu_backend STREQUAL "cuda")
+    target_compile_definitions(SubtitleGeneratorAI PRIVATE GPU_BACKEND_CUDA)
+elseif(_gpu_backend STREQUAL "vulkan")
+    target_compile_definitions(SubtitleGeneratorAI PRIVATE GPU_BACKEND_VULKAN)
+elseif(_gpu_backend STREQUAL "hip")
+    target_compile_definitions(SubtitleGeneratorAI PRIVATE GPU_BACKEND_HIP)
+endif()
+
 if(WHISPER_AVAILABLE)
     if(USE_BUNDLED_WHISPER)
         target_link_libraries(SubtitleGeneratorAI PRIVATE whisper)
@@ -183,6 +238,7 @@ if(WIN32)
         pdh
         psapi
         winmm
+        dxgi
     )
 endif()
 
