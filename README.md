@@ -435,7 +435,8 @@ before release day. Those test builds are under the run's **Artifacts** in the
 
 ## Changelog
 
-**Latest: v2.2.0**: new app icon, Stop/Cancel now really stops running jobs,
+**Latest: v2.2.1**: models now load from folders with non-English names
+(e.g. a Windows user name in Chinese or Cyrillic). **v2.2.0**: new app icon, Stop/Cancel now really stops running jobs,
 fixes for odd-size video burn-in, same-name files overwriting each other,
 translation hangs and broken model downloads.
 See [CHANGELOG.md](CHANGELOG.md) for every release.

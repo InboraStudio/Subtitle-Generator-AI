@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(SubtitleGeneratorAI VERSION 2.2.0 LANGUAGES CXX C)
+project(SubtitleGeneratorAI VERSION 2.2.1 LANGUAGES CXX C)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

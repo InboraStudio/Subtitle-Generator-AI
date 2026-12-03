@@ -2,6 +2,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QDirIterator>
+#include <QFile>
 #include <QFileInfo>
 #include <QSet>
 #include <QStandardPaths>
@@ -10,6 +11,33 @@
 #ifdef WHISPER_AVAILABLE
 #include "ggml-backend.h"
 #include "whisper.h"
+#endif
+
+#ifdef WHISPER_AVAILABLE
+namespace {
+// whisper_init_from_file_with_params() opens the path with a narrow
+// std::ifstream, which on Windows (MinGW builds) goes through the ANSI code
+// page: a model under a user folder such as C:/Users/<non-ASCII name>/...
+// could not be opened. Read the file through QFile instead, which uses the
+// native Unicode file APIs on every platform.
+whisper_context *initFromQFile(const QString &path,
+                               whisper_context_params params) {
+  QFile file(path);
+  if (!file.open(QIODevice::ReadOnly))
+    return nullptr;
+
+  whisper_model_loader loader = {};
+  loader.context = &file;
+  loader.read = [](void *ctx, void *output, size_t size) -> size_t {
+    const qint64 n = static_cast<QFile *>(ctx)->read(
+        static_cast<char *>(output), static_cast<qint64>(size));
+    return n > 0 ? static_cast<size_t>(n) : 0;
+  };
+  loader.eof = [](void *ctx) { return static_cast<QFile *>(ctx)->atEnd(); };
+  loader.close = [](void *ctx) { static_cast<QFile *>(ctx)->close(); };
+  return whisper_init_with_params(&loader, params);
+}
+} // namespace
 #endif
 
 TranscriptionEngine::TranscriptionEngine(QObject *parent) : QObject(parent) {}
@@ -35,13 +63,15 @@ bool TranscriptionEngine::loadModel(const QString &modelPath) {
 #ifdef WHISPER_AVAILABLE
   whisper_context_params cparams = whisper_context_default_params();
   cparams.use_gpu = true;
-  m_ctx = whisper_init_from_file_with_params(
-      modelPath.toLocal8Bit().constData(), cparams);
+  if (!QFileInfo::exists(modelPath)) {
+    emit logMessage(QString("ERROR: Model file not found: %1").arg(modelPath));
+    return false;
+  }
+  m_ctx = initFromQFile(modelPath, cparams);
   if (!m_ctx) {
     emit logMessage("Failed to load model - retrying without GPU");
     cparams.use_gpu = false;
-    m_ctx = whisper_init_from_file_with_params(
-        modelPath.toLocal8Bit().constData(), cparams);
+    m_ctx = initFromQFile(modelPath, cparams);
   }
   if (!m_ctx) {
     emit logMessage("ERROR: Could not load whisper model");

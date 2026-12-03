@@ -3,6 +3,17 @@
 All notable changes to Subtitle Generator AI. The release workflow copies the
 section for each tag into the GitHub release notes.
 
+## [2.2.1] - 2026-12-03
+
+### Fixed
+- Whisper models failed to load ("Could not load transcription model") when
+  the model folder path contained characters outside the system's ANSI code
+  page, most often a Windows user name in another script (e.g. Chinese,
+  Japanese, Cyrillic or Arabic) on an English-locale PC. Models are now read
+  with Unicode-safe file access on every platform.
+- A clear "Model file not found" message instead of a generic load failure
+  when the selected model file is missing.
+
 ## [2.2.0] - 2026-12-03
 
 ### New
