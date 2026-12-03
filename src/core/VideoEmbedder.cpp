@@ -1,5 +1,6 @@
 #include "VideoEmbedder.h"
 #include "FfmpegLocator.h"
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -59,7 +60,11 @@ bool VideoEmbedder::embed(const QString &videoPath, const QString &srtPath,
       QStandardPaths::writableLocation(QStandardPaths::TempLocation) +
       "/SubtitleGeneratorAI";
   QDir().mkpath(tempDir);
-  const QString tempSrtName = QString("embed_%1.srt").arg(job.id);
+  // Job ids restart at 1 in every process: include the PID so two running
+  // copies of the app don't overwrite each other's temp files.
+  const QString tempSrtName = QString("embed_%1_%2.srt")
+                                  .arg(QCoreApplication::applicationPid())
+                                  .arg(job.id);
   const QString tempSrt = tempDir + "/" + tempSrtName;
   QFile::remove(tempSrt);
   if (!QFile::copy(srtPath, tempSrt)) {
@@ -90,7 +95,10 @@ bool VideoEmbedder::embed(const QString &videoPath, const QString &srtPath,
     // burning fail on many longer recordings.
     args << "-map" << "0:v:0" << "-map" << "0:a?";
     args << "-vf"
-         << QString("subtitles=%1:force_style='%2'").arg(tempSrtName, forceStyle);
+         << QString("subtitles=%1:force_style='%2'").arg(tempSrtName, forceStyle)
+                // libx264 + yuv420p rejects odd frame sizes (e.g. 1080x1351):
+                // round down to even dimensions.
+                + ",scale=trunc(iw/2)*2:trunc(ih/2)*2";
     // yuv420p keeps the result playable everywhere (10-bit/4:4:4 sources would
     // otherwise produce High 10 / High 4:4:4 H.264 that many players refuse).
     args << "-c:v" << "libx264" << "-crf" << "18" << "-preset" << "medium"
@@ -150,7 +158,7 @@ bool VideoEmbedder::embed(const QString &videoPath, const QString &srtPath,
   };
 
   while (proc.state() == QProcess::Running) {
-    if (m_cancelled) {
+    if (isCancelled()) {
       proc.kill();
       proc.waitForFinished(2000);
       QFile::remove(tempSrt);

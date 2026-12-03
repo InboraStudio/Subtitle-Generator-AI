@@ -74,6 +74,7 @@ private:
   QNetworkAccessManager m_net;
   QNetworkReply *m_reply = nullptr;
   QFile m_outFile;
+  QString m_writeError;
   ModelInfo m_downloading;
   QElapsedTimer m_speedTimer;
 };

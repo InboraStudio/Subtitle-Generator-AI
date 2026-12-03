@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <QObject>
 #include <QString>
 
@@ -9,6 +10,8 @@ public:
 
   bool extract(const QString &videoPath, const QString &outputWavPath);
   void cancel();
+  // Optional shared flag (owned by the caller) checked alongside cancel().
+  void setCancelFlag(const std::atomic<bool> *flag) { m_cancelFlag = flag; }
 
 signals:
   void progress(int percent);
@@ -20,5 +23,9 @@ private:
   double probeDurationSeconds(const QString &videoPath) const;
 
   QString m_ffmpegPath;
-  bool m_cancelled = false;
+  bool isCancelled() const {
+    return m_cancelled || (m_cancelFlag && m_cancelFlag->load());
+  }
+  std::atomic<bool> m_cancelled{false};
+  const std::atomic<bool> *m_cancelFlag = nullptr;
 };

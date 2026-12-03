@@ -25,7 +25,6 @@ MainWindow::MainWindow(QWidget *parent) : QWidget(parent) {
   setObjectName("mainWindow");
   setAttribute(Qt::WA_StyledBackground);
   setWindowFlags(Qt::FramelessWindowHint | Qt::Window);
-  setAttribute(Qt::WA_DeleteOnClose);
 
   setWindowTitle("Subtitle Generator AI");
   setMinimumSize(1000, 680);

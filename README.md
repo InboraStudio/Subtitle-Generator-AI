@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="resources/icons/app.png" alt="Subtitle Generator AI logo" width="96" height="96" />
+<img src="resources/icons/app.svg" alt="Subtitle Generator AI app icon: a video screen with an audio waveform, subtitle lines and an AI sparkle" width="128" height="128" />
 
 # Subtitle Generator AI
 
@@ -49,6 +49,7 @@ one batch**, and works **offline after a one-time model download**. Made by
 - [FAQ](#faq)
 - [How it works](#how-it-works)
 - [Build from source](#build-from-source)
+- [Changelog](#changelog)
 - [Roadmap](#roadmap)
 - [Community and support](#community-and-support)
 
@@ -431,6 +432,13 @@ Use version tags like `v2.1.0`; the number becomes the app's version. Other tag 
 Every push to `main` and every pull request also builds all platforms, so problems show up
 before release day. Those test builds are under the run's **Artifacts** in the
 [Actions tab](https://github.com/InboraStudio/Subtitle-Generator-AI/actions).
+
+## Changelog
+
+**Latest: v2.2.0**: new app icon, Stop/Cancel now really stops running jobs,
+fixes for odd-size video burn-in, same-name files overwriting each other,
+translation hangs and broken model downloads.
+See [CHANGELOG.md](CHANGELOG.md) for every release.
 
 ## Roadmap
 

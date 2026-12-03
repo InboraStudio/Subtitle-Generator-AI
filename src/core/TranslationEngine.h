@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include "TranscriptionEngine.h"
 #include <QNetworkAccessManager>
 #include <QObject>
@@ -13,6 +14,7 @@ public:
 
   void setEndpoint(const QString &url);
   void setApiKey(const QString &key);
+  void setCancelFlag(const std::atomic<bool> *flag) { m_cancelFlag = flag; }
 
   bool translate(QList<TranscriptSegment> &segments, const QString &sourceLang,
                  const QString &targetLang);
@@ -31,4 +33,6 @@ private:
   QNetworkAccessManager m_net;
   QString m_endpoint = "http://localhost:5000";
   QString m_apiKey;
+  const std::atomic<bool> *m_cancelFlag = nullptr;
+  bool m_lastFailed = false;
 };

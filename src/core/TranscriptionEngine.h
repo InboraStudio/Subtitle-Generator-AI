@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -20,6 +21,8 @@ public:
   bool transcribe(const QString &wavPath, QList<TranscriptSegment> &outSegments,
                   const QString &language = "auto", bool fastMode = false);
   void cancel();
+  // Optional shared flag (owned by the caller) checked alongside cancel().
+  void setCancelFlag(const std::atomic<bool> *flag) { m_cancelFlag = flag; }
 
   // Per-user, writable model folder outside the build/install tree, so
   // rebuilding or `make clean` never deletes downloaded models.
@@ -40,5 +43,9 @@ signals:
 
 private:
   void *m_ctx = nullptr;
-  bool m_cancelled = false;
+  bool isCancelled() const {
+    return m_cancelled || (m_cancelFlag && m_cancelFlag->load());
+  }
+  std::atomic<bool> m_cancelled{false};
+  const std::atomic<bool> *m_cancelFlag = nullptr;
 };

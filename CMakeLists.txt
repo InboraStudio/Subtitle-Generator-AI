@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(SubtitleGeneratorAI VERSION 2.0 LANGUAGES CXX C)
+project(SubtitleGeneratorAI VERSION 2.2.0 LANGUAGES CXX C)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -193,8 +193,33 @@ endif()
 qt_add_resources(RESOURCES resources/app.qrc)
 
 if(WIN32)
-    set(APP_SOURCES ${SOURCES} ${HEADERS} ${RESOURCES} resources/app.rc)
+    # Stamp APP_VERSION into the .exe's version info (Explorer > Properties).
+    # "2.1.2-dev.abc1234" -> 2,1,2,0
+    string(REGEX MATCHALL "[0-9]+" _ver_parts "${APP_VERSION}")
+    list(LENGTH _ver_parts _ver_len)
+    while(_ver_len LESS 4)
+        list(APPEND _ver_parts 0)
+        list(LENGTH _ver_parts _ver_len)
+    endwhile()
+    list(SUBLIST _ver_parts 0 4 _ver_parts)
+    list(JOIN _ver_parts "," RC_VERSION_COMMA)
+    list(JOIN _ver_parts "." RC_VERSION_DOT)
+    set(APP_ICO_PATH "${CMAKE_SOURCE_DIR}/resources/icons/app.ico")
+    configure_file(resources/app.rc.in "${CMAKE_BINARY_DIR}/app.rc" @ONLY)
+    set(APP_SOURCES ${SOURCES} ${HEADERS} ${RESOURCES} "${CMAKE_BINARY_DIR}/app.rc")
     add_executable(SubtitleGeneratorAI WIN32 ${APP_SOURCES})
+elseif(APPLE)
+    # Dock / Finder icon for the .app bundle
+    set(APP_ICNS "${CMAKE_SOURCE_DIR}/resources/icons/app.icns")
+    set_source_files_properties(${APP_ICNS} PROPERTIES
+        MACOSX_PACKAGE_LOCATION "Resources")
+    add_executable(SubtitleGeneratorAI ${SOURCES} ${HEADERS} ${RESOURCES} ${APP_ICNS})
+    set_target_properties(SubtitleGeneratorAI PROPERTIES
+        MACOSX_BUNDLE_ICON_FILE "app.icns"
+        MACOSX_BUNDLE_BUNDLE_NAME "Subtitle Generator AI"
+        MACOSX_BUNDLE_GUI_IDENTIFIER "com.inborastudio.subtitlegeneratorai"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${APP_VERSION}"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${APP_VERSION}")
 else()
     add_executable(SubtitleGeneratorAI ${SOURCES} ${HEADERS} ${RESOURCES})
 endif()

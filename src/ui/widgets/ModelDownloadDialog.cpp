@@ -1,6 +1,7 @@
 #include "ModelDownloadDialog.h"
 #include "../Theme.h"
 #include <QCloseEvent>
+#include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
@@ -312,7 +313,8 @@ void ModelDownloadDialog::onDownloadClicked() {
   }
 
   QNetworkRequest req(QUrl(m_downloading.downloadUrl));
-  req.setRawHeader("User-Agent", "SubtitleGeneratorAI/2.0");
+  req.setRawHeader("User-Agent",
+                   ("SubtitleGeneratorAI/" + QCoreApplication::applicationVersion()).toUtf8());
   req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                    QNetworkRequest::NoLessSafeRedirectPolicy);
 
@@ -321,9 +323,17 @@ void ModelDownloadDialog::onDownloadClicked() {
           &ModelDownloadDialog::onDownloadProgress);
   connect(m_reply, &QNetworkReply::finished, this,
           &ModelDownloadDialog::onDownloadFinished);
+  m_writeError.clear();
   connect(m_reply, &QNetworkReply::readyRead, this, [this] {
-    if (m_reply && m_outFile.isOpen())
-      m_outFile.write(m_reply->readAll());
+    if (!m_reply || !m_outFile.isOpen())
+      return;
+    const QByteArray chunk = m_reply->readAll();
+    if (m_outFile.write(chunk) != chunk.size()) {
+      // Disk full / file locked: stop instead of "succeeding" with a
+      // truncated model that later fails to load.
+      m_writeError = m_outFile.errorString();
+      m_reply->abort();
+    }
   });
 
   setDownloading(true);
@@ -368,14 +378,27 @@ void ModelDownloadDialog::onDownloadFinished() {
   if (m_outFile.isOpen())
     m_outFile.close();
 
-  if (reply->error() != QNetworkReply::NoError) {
+  const QString finalPath = m_modelsDir + "/" + m_downloading.filename;
+  const qint64 expected =
+      reply->header(QNetworkRequest::ContentLengthHeader).toLongLong();
+  QString error;
+  if (!m_writeError.isEmpty())
+    error = QString("Could not save the model: %1").arg(m_writeError);
+  else if (reply->error() != QNetworkReply::NoError)
+    error = reply->errorString();
+  else if (expected > 0 && QFileInfo(m_outFile.fileName()).size() != expected)
+    error = "Download incomplete (connection dropped). Please try again.";
+  else {
+    QFile::remove(finalPath);
+    if (!QFile::rename(m_outFile.fileName(), finalPath))
+      error = QString("Could not move the model into place: %1").arg(finalPath);
+  }
+
+  if (!error.isEmpty()) {
     QFile::remove(m_outFile.fileName());
-    m_progressLabel->setText(QString("Error: %1").arg(reply->errorString()));
+    m_progressLabel->setText(QString("Error: %1").arg(error));
     Theme::setRole(m_progressLabel, "error");
   } else {
-    QString finalPath = m_modelsDir + "/" + m_downloading.filename;
-    QFile::remove(finalPath);
-    QFile::rename(m_outFile.fileName(), finalPath);
     m_lastDownloaded = finalPath;
 
     m_progressLabel->setText(

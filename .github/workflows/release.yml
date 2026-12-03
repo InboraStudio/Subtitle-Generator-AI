@@ -204,6 +204,11 @@ jobs:
       GH_REPO: ${{ github.repository }}
       TAG: ${{ github.event.release.tag_name || github.ref_name }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: CHANGELOG.md
+          sparse-checkout-cone-mode: false
+
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -215,12 +220,33 @@ jobs:
           [[ -n "$(ls -A dist)" ]] || { echo "No platform built successfully"; exit 1; }
           cd dist && sha256sum * > SHA256SUMS.txt
 
-      # A pushed tag has no release yet: create it with auto-generated notes.
-      # A release published on the website already exists: just add the files.
+      # Release notes: the "## [x.y.z]" section of CHANGELOG.md for this tag,
+      # followed by GitHub's auto-generated commit/PR list.
+      - name: Release notes from CHANGELOG.md
+        run: |
+          V="${TAG#[vV]}"
+          awk -v v="$V" '
+            /^## \[/ { if (found) exit; if (index($0, "## [" v "]") == 1) { found=1; next } }
+            found { print }
+          ' CHANGELOG.md > notes.md 2>/dev/null || true
+          echo "--- notes.md ---"; cat notes.md
+
+      # A pushed tag has no release yet: create it with the changelog notes.
+      # A release published on the website already exists: add the changelog
+      # only if its description was left empty, then just add the files.
       - name: Create release if needed
         run: |
-          gh release view "$TAG" >/dev/null 2>&1 \
-            || gh release create "$TAG" --verify-tag --generate-notes --title "$TAG"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            BODY=$(gh release view "$TAG" --json body -q .body)
+            if [[ -z "${BODY//[[:space:]]/}" && -s notes.md ]]; then
+              gh release edit "$TAG" --notes-file notes.md
+            fi
+          elif [[ -s notes.md ]]; then
+            gh release create "$TAG" --verify-tag --generate-notes \
+              --notes-file notes.md --title "$TAG"
+          else
+            gh release create "$TAG" --verify-tag --generate-notes --title "$TAG"
+          fi
 
       - name: Upload files
         run: gh release upload "$TAG" dist/* --clobber

@@ -97,29 +97,20 @@ QString locate(const QString &tool) {
   return QString();
 }
 
-QString g_ffmpeg;
-QString g_ffprobe;
-bool g_ffmpegResolved = false;
-bool g_ffprobeResolved = false;
-
 } // namespace
 
 namespace FfmpegLocator {
 
+// Function-local statics are initialised exactly once, even when several
+// worker threads ask at the same time (parallel jobs).
 QString ffmpegPath() {
-  if (!g_ffmpegResolved) {
-    g_ffmpeg = locate("ffmpeg");
-    g_ffmpegResolved = true;
-  }
-  return g_ffmpeg;
+  static const QString path = locate("ffmpeg");
+  return path;
 }
 
 QString ffprobePath() {
-  if (!g_ffprobeResolved) {
-    g_ffprobe = locate("ffprobe");
-    g_ffprobeResolved = true;
-  }
-  return g_ffprobe;
+  static const QString path = locate("ffprobe");
+  return path;
 }
 
 bool isAvailable() { return !ffmpegPath().isEmpty(); }

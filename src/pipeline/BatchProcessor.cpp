@@ -7,11 +7,20 @@ BatchProcessor::BatchProcessor(JobQueue *queue, QObject *parent)
   m_pool.setMaxThreadCount(1);
 }
 
-BatchProcessor::~BatchProcessor() { m_pool.waitForDone(5000); }
+BatchProcessor::~BatchProcessor() {
+  // Stop running jobs (kills ffmpeg, aborts whisper) so quitting mid-batch
+  // doesn't leave a hidden process burning CPU/GPU in the background.
+  // (m_queue may already be destroyed here: it is a sibling QObject.)
+  m_cancelFlag->store(true);
+  m_pool.waitForDone();
+}
 
 void BatchProcessor::start(int parallelCount) {
   m_parallelCount = parallelCount;
   m_pool.setMaxThreadCount(parallelCount);
+  // Fresh flag: jobs still winding down from a previous cancel keep the old one.
+  if (m_cancelFlag->load())
+    m_cancelFlag = std::make_shared<std::atomic<bool>>(false);
   m_running = true;
   dispatchNext();
 }
@@ -26,6 +35,7 @@ void BatchProcessor::resume() {
 
 void BatchProcessor::cancel() {
   m_running = false;
+  m_cancelFlag->store(true);
   m_queue->cancelAll();
   emit processingCancelled();
 }
@@ -52,7 +62,7 @@ void BatchProcessor::dispatchNext() {
     }
 
     m_activeCount.fetchAndAddOrdered(1);
-    ProcessingWorker *worker = new ProcessingWorker(job);
+    ProcessingWorker *worker = new ProcessingWorker(job, m_cancelFlag);
     worker->setAutoDelete(true);
 
     connect(worker, &ProcessingWorker::progress, this,

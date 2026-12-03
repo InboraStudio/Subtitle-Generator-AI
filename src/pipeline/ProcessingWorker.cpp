@@ -14,8 +14,11 @@
 
 QAtomicInt Job::s_idCounter(1);
 
-ProcessingWorker::ProcessingWorker(const Job &job, QObject *parent)
-    : QObject(parent), QRunnable(), m_job(job) {
+ProcessingWorker::ProcessingWorker(
+    const Job &job, std::shared_ptr<std::atomic<bool>> cancelFlag,
+    QObject *parent)
+    : QObject(parent), QRunnable(), m_job(job),
+      m_cancelFlag(std::move(cancelFlag)) {
   setAutoDelete(false);
 }
 
@@ -29,7 +32,10 @@ void ProcessingWorker::run() {
       "/SubtitleGeneratorAI";
   QDir().mkpath(tempDir);
 
-  QString tempWav = QString("%1/job_%2.wav").arg(tempDir).arg(m_job.id);
+  QString tempWav = QString("%1/job_%2_%3.wav")
+                        .arg(tempDir)
+                        .arg(QCoreApplication::applicationPid())
+                        .arg(m_job.id);
 
   // Preflight: transcoding and (optional) embedding both need ffmpeg. Fail
   // fast with an actionable message instead of a cryptic mid-pipeline error.
@@ -42,7 +48,8 @@ void ProcessingWorker::run() {
   emit progress(m_job.id, 1, "Extracting audio");
   if (!extractAudio(tempWav))
     return;
-  if (m_cancelled) {
+  if (cancelled()) {
+    QFile::remove(tempWav);
     emit failed(m_job.id, "Cancelled");
     return;
   }
@@ -52,6 +59,7 @@ void ProcessingWorker::run() {
   QList<TranscriptSegment> segments;
   {
     TranscriptionEngine engine;
+    engine.setCancelFlag(m_cancelFlag.get());
     connect(&engine, &TranscriptionEngine::logMessage,
             [](const QString &msg) { LOG_INFO(msg); });
     connect(&engine, &TranscriptionEngine::progress, [this](int p) {
@@ -64,13 +72,14 @@ void ProcessingWorker::run() {
     }
     if (!engine.transcribe(tempWav, segments, m_job.sourceLanguage,
                            m_job.fastMode)) {
-      emit failed(m_job.id, "Transcription failed");
+      emit failed(m_job.id, cancelled() ? "Cancelled" : "Transcription failed");
       QFile::remove(tempWav);
       return;
     }
   }
 
-  if (m_cancelled) {
+  if (cancelled()) {
+    QFile::remove(tempWav);
     emit failed(m_job.id, "Cancelled");
     return;
   }
@@ -78,11 +87,17 @@ void ProcessingWorker::run() {
   if (m_job.enableTranslation && !m_job.targetLanguage.isEmpty()) {
     emit progress(m_job.id, 86, "Translating");
     TranslationEngine translator;
+    translator.setCancelFlag(m_cancelFlag.get());
     if (!m_job.translationEndpoint.isEmpty())
       translator.setEndpoint(m_job.translationEndpoint);
     connect(&translator, &TranslationEngine::logMessage,
             [](const QString &msg) { LOG_INFO(msg); });
     translator.translate(segments, m_job.sourceLanguage, m_job.targetLanguage);
+    if (cancelled()) {
+      QFile::remove(tempWav);
+      emit failed(m_job.id, "Cancelled");
+      return;
+    }
   }
 
   emit progress(m_job.id, 88, "Writing SRT");
@@ -100,6 +115,7 @@ void ProcessingWorker::run() {
 
   if (m_job.embedSubtitles && !m_job.outputVideoPath.isEmpty()) {
     VideoEmbedder embedder(FfmpegLocator::ffmpegPath());
+    embedder.setCancelFlag(m_cancelFlag.get());
     connect(&embedder, &VideoEmbedder::logMessage,
             [](const QString &msg) { LOG_INFO(msg); });
     connect(&embedder, &VideoEmbedder::progress, [this](int p) {
@@ -136,6 +152,7 @@ void ProcessingWorker::run() {
 
 bool ProcessingWorker::extractAudio(const QString &tempWav) {
   AudioExtractor extractor(FfmpegLocator::ffmpegPath());
+  extractor.setCancelFlag(m_cancelFlag.get());
   connect(&extractor, &AudioExtractor::logMessage,
           [](const QString &msg) { LOG_INFO(msg); });
   connect(&extractor, &AudioExtractor::progress, [this](int p) {

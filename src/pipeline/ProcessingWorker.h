@@ -2,12 +2,17 @@
 #include "Job.h"
 #include <QObject>
 #include <QRunnable>
+#include <atomic>
+#include <memory>
 
 
 class ProcessingWorker : public QObject, public QRunnable {
   Q_OBJECT
 public:
-  explicit ProcessingWorker(const Job &job, QObject *parent = nullptr);
+  // cancelFlag is shared with BatchProcessor, which sets it on Stop / quit.
+  explicit ProcessingWorker(const Job &job,
+                            std::shared_ptr<std::atomic<bool>> cancelFlag,
+                            QObject *parent = nullptr);
   void run() override;
 
 signals:
@@ -23,5 +28,6 @@ private:
   bool embedSubtitles();
 
   Job m_job;
-  bool m_cancelled = false;
+  bool cancelled() const { return m_cancelFlag && m_cancelFlag->load(); }
+  std::shared_ptr<std::atomic<bool>> m_cancelFlag;
 };

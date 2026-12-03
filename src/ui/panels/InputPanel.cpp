@@ -4,6 +4,7 @@
 #include "../Theme.h"
 #include <QDesktopServices>
 #include <QDir>
+#include <QSet>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFileDialog>
@@ -332,6 +333,9 @@ QList<Job> InputPanel::buildJobs(const QString &outputDir,
                                  const QString &fontColor, int outlineThickness,
                                  int alignment) const {
   QList<Job> jobs;
+  // "S1/ep01.mp4" + "S2/ep01.mp4" or "talk.mp4" + "talk.mkv" would otherwise
+  // write to the same .srt / _subbed.mp4 and overwrite each other.
+  QSet<QString> usedBases;
   for (const QString &path : m_filePaths) {
     Job job;
     job.inputPath = path;
@@ -350,7 +354,11 @@ QList<Job> InputPanel::buildJobs(const QString &outputDir,
     job.alignment = alignment;
 
     QFileInfo fi(path);
-    QString base = outputDir + "/" + fi.completeBaseName();
+    const QString stem = outputDir + "/" + fi.completeBaseName();
+    QString base = stem;
+    for (int n = 2; usedBases.contains(base.toLower()); ++n)
+      base = QString("%1 (%2)").arg(stem).arg(n);
+    usedBases.insert(base.toLower());
     job.outputSrtPath = base + ".srt";
     job.outputVideoPath = embedSubs ? base + "_subbed.mp4" : QString();
     jobs.append(job);

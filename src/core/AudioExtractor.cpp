@@ -71,7 +71,7 @@ bool AudioExtractor::extract(const QString &videoPath,
   QString stderrTail;
 
   while (proc.state() == QProcess::Running) {
-    if (m_cancelled) {
+    if (isCancelled()) {
       proc.kill();
       proc.waitForFinished(2000);
       QFile::remove(outputWavPath);

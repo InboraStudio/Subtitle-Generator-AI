@@ -153,16 +153,22 @@ bool TranscriptionEngine::transcribe(const QString &wavPath,
     emit static_cast<TranscriptionEngine *>(userData)->progress(percent);
   };
   wparams.progress_callback_user_data = this;
+  // Lets Stop / quitting interrupt a long transcription.
+  wparams.abort_callback = [](void *userData) {
+    return static_cast<TranscriptionEngine *>(userData)->isCancelled();
+  };
+  wparams.abort_callback_user_data = this;
 
   whisper_context *ctx = static_cast<whisper_context *>(m_ctx);
   if (whisper_full(ctx, wparams, pcmf32.data(), pcmf32.size()) != 0) {
-    emit logMessage("ERROR: whisper_full failed");
+    emit logMessage(isCancelled() ? "Transcription cancelled"
+                                  : "ERROR: whisper_full failed");
     return false;
   }
 
   int nSeg = whisper_full_n_segments(ctx);
   for (int i = 0; i < nSeg; i++) {
-    if (m_cancelled)
+    if (isCancelled())
       return false;
     TranscriptSegment seg;
     seg.index = i + 1;

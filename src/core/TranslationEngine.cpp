@@ -22,11 +22,22 @@ bool TranslationEngine::translate(QList<TranscriptSegment> &segments,
                       .arg(sourceLang)
                       .arg(targetLang));
 
+  int consecutiveErrors = 0;
   for (int i = 0; i < segments.size(); ++i) {
+    if (m_cancelFlag && m_cancelFlag->load())
+      return false;
     TranscriptSegment &seg = segments[i];
     QString translated = translateText(seg.text, sourceLang, targetLang);
     if (!translated.isEmpty())
       seg.text = translated;
+    consecutiveErrors = m_lastFailed ? consecutiveErrors + 1 : 0;
+    if (consecutiveErrors >= 3) {
+      // Server is down or unreachable: keep the original text instead of
+      // waiting on a timeout for every remaining line.
+      emit logMessage("Translation server not responding; keeping the "
+                      "original language for the remaining subtitles");
+      return false;
+    }
     emit progress(static_cast<int>(100.0 * i / segments.size()));
   }
 
@@ -41,6 +52,9 @@ QString TranslationEngine::translateText(const QString &text,
   QUrl url(m_endpoint + "/translate");
   QNetworkRequest request(url);
   request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+  // A server that accepts the connection but never answers would otherwise
+  // block this job forever.
+  request.setTransferTimeout(30000);
   if (!m_apiKey.isEmpty())
     request.setRawHeader("Authorization", ("Bearer " + m_apiKey).toUtf8());
 
@@ -58,7 +72,8 @@ QString TranslationEngine::translateText(const QString &text,
   loop.exec();
 
   QString result;
-  if (reply->error() == QNetworkReply::NoError) {
+  m_lastFailed = reply->error() != QNetworkReply::NoError;
+  if (!m_lastFailed) {
     QByteArray data = reply->readAll();
     QJsonDocument doc = QJsonDocument::fromJson(data);
     result = doc.object().value("translatedText").toString();
