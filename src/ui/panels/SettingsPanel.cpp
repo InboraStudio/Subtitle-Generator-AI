@@ -106,6 +106,17 @@ SettingsPanel::SettingsPanel(QWidget *parent) : QWidget(parent) {
     hint->setContentsMargins(152, 0, 0, 0);
     cl->addWidget(hint);
 
+    m_gpuToggle = new ToggleSwitch(card);
+    cl->addLayout(Theme::formRow(
+        card, "Use GPU", m_gpuToggle, false,
+        "On: transcribe on the graphics card when one is available. Off: "
+        "always use the CPU - try this if the app closes while transcribing."));
+    // Saved at once: a crash mid-batch would skip the save on exit.
+    connect(m_gpuToggle, &ToggleSwitch::toggled, this, [this] {
+      if (!m_loading)
+        saveSettings();
+    });
+
     vl->addWidget(card);
   }
 
@@ -343,6 +354,7 @@ void SettingsPanel::loadSettings() {
   if (!model.isEmpty() && QFileInfo::exists(model))
     setModelPath(model);
   m_fastModeToggle->setChecked(s.value("model/fast", false).toBool());
+  m_gpuToggle->setChecked(s.value("model/gpu", true).toBool());
 
   m_fontCombo->setCurrentFont(QFont(s.value("style/font", kDefaultFont).toString()));
   m_fontSizeSpin->setValue(s.value("style/size", kDefaultFontSize).toInt());
@@ -374,6 +386,7 @@ void SettingsPanel::saveSettings() const {
   QSettings s;
   s.setValue("model/path", selectedModelPath());
   s.setValue("model/fast", fastModeEnabled());
+  s.setValue("model/gpu", gpuEnabled());
   s.setValue("style/font", subtitleFontName());
   s.setValue("style/size", subtitleFontSize());
   s.setValue("style/color", m_currentColorHex);
@@ -573,6 +586,10 @@ bool SettingsPanel::embedSubtitlesEnabled() const {
 bool SettingsPanel::fastModeEnabled() const {
   return m_fastModeToggle->isChecked();
 }
+
+bool SettingsPanel::gpuEnabled() const { return m_gpuToggle->isChecked(); }
+
+void SettingsPanel::setGpuEnabled(bool on) { m_gpuToggle->setChecked(on); }
 
 int SettingsPanel::parallelJobCount() const { return m_parallelSpin->value(); }
 

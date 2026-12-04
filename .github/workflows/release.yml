@@ -38,7 +38,9 @@ concurrency:
 
 env:
   # Portable binaries: never compile ggml with -march=native on CI, or the app
-  # crashes with "illegal instruction" on users' older CPUs.
+  # crashes with "illegal instruction" on users' older CPUs. On x86 Windows and
+  # Linux, CMakeLists also builds ggml as shared libraries with one CPU backend
+  # per CPU generation (GGML_DYNAMIC_BACKENDS, overrides BUILD_SHARED_LIBS).
   CMAKE_COMMON: >-
     -DCMAKE_BUILD_TYPE=Release
     -DGGML_NATIVE=OFF
@@ -125,7 +127,13 @@ jobs:
           chmod +x linuxdeploy*.AppImage
           export QMAKE="$QT_ROOT_DIR/bin/qmake"
           export LDAI_OUTPUT="SubtitleGeneratorAI-Linux-${VERSION}-x86_64.AppImage"
-          ./linuxdeploy-x86_64.AppImage --appdir AppDir \
+          # ggml's CPU backends are loaded at runtime (one per CPU
+          # generation), so ldd can't see them: deploy them into usr/lib
+          # explicitly, where the app looks for them.
+          BACKENDS=()
+          for f in build/bin/libggml-cpu-*.so; do BACKENDS+=(--library "$f"); done
+          [[ ${#BACKENDS[@]} -gt 0 ]] || { echo "No ggml CPU backends built"; exit 1; }
+          ./linuxdeploy-x86_64.AppImage --appdir AppDir "${BACKENDS[@]}" \
             --desktop-file SubtitleGeneratorAI.desktop \
             --icon-file SubtitleGeneratorAI.svg \
             --plugin qt --output appimage

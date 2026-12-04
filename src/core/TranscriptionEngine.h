@@ -17,7 +17,9 @@ public:
   explicit TranscriptionEngine(QObject *parent = nullptr);
   ~TranscriptionEngine();
 
-  bool loadModel(const QString &modelPath);
+  // useGpu=false keeps inference on the CPU and, in builds with dynamic
+  // backends, never loads the GPU backend (or the graphics driver) at all.
+  bool loadModel(const QString &modelPath, bool useGpu = true);
   bool transcribe(const QString &wavPath, QList<TranscriptSegment> &outSegments,
                   const QString &language = "auto", bool fastMode = false);
   void cancel();
@@ -33,6 +35,12 @@ public:
   // Models from userModelsDir() then bundledModelsDir(); first name wins.
   static QStringList discoverModels();
   static QString modelTier(const QString &modelPath);
+
+  // A marker file exists while a model runs on the GPU. A broken graphics
+  // driver can take the whole process down (no error to catch), so finding
+  // the marker at startup means the last run crashed there. Returns true
+  // once and removes the marker.
+  static bool takeGpuCrashMarker();
   bool isModelLoaded() const;
   void unloadModel();
 
@@ -42,7 +50,10 @@ signals:
   void logMessage(const QString &msg);
 
 private:
+  void releaseGpuMarker();
+
   void *m_ctx = nullptr;
+  bool m_holdsGpuMarker = false;
   bool isCancelled() const {
     return m_cancelled || (m_cancelFlag && m_cancelFlag->load());
   }

@@ -22,6 +22,8 @@ public:
   bool translationEnabled() const;
   bool embedSubtitlesEnabled() const;
   bool fastModeEnabled() const;
+  bool gpuEnabled() const;
+  void setGpuEnabled(bool on);
   int parallelJobCount() const;
   QString translationEndpoint() const;
   void setModelPath(const QString &path);
@@ -61,6 +63,7 @@ private:
   ToggleSwitch *m_translateToggle;
   ToggleSwitch *m_embedToggle;
   ToggleSwitch *m_fastModeToggle;
+  ToggleSwitch *m_gpuToggle;
   QSpinBox *m_parallelSpin;
   QLineEdit *m_endpointEdit;
   QList<QWidget *> m_translationFields;

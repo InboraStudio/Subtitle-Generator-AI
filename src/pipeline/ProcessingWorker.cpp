@@ -65,7 +65,7 @@ void ProcessingWorker::run() {
     connect(&engine, &TranscriptionEngine::progress, [this](int p) {
       emit progress(m_job.id, 5 + p * 80 / 100, "Transcribing");
     });
-    if (!engine.loadModel(m_job.modelPath)) {
+    if (!engine.loadModel(m_job.modelPath, m_job.useGpu)) {
       emit failed(m_job.id, "Could not load transcription model");
       QFile::remove(tempWav);
       return;

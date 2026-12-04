@@ -10,7 +10,8 @@
 #     dist/SubtitleGeneratorAI-Windows-<version>-portable.zip
 #
 # The result needs nothing pre-installed on the user's PC: Qt, the compiler
-# runtime, whisper.cpp (static) and FFmpeg are all bundled.
+# runtime, whisper.cpp/ggml (DLLs, one CPU backend per x86 generation) and
+# FFmpeg are all bundled.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -62,18 +63,29 @@ fi
 
 # ---------------------------------------------------------------------- build
 step "Configuring"
-# GGML_NATIVE=OFF: never tune for the build machine's CPU, or the app dies
-# with "illegal instruction" on users' older processors.
+# GGML_DYNAMIC_BACKENDS: ggml-cpu-<variant>.dll for every x86 generation, the
+# best one picked at runtime, so the app never dies with "illegal
+# instruction" on older processors (and the GPU backend is its own DLL).
 cmake -S . -B "$BUILD_DIR" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DUSE_BUNDLED_WHISPER=ON \
-  -DGGML_NATIVE=OFF \
-  -DBUILD_SHARED_LIBS=OFF \
+  -DGGML_DYNAMIC_BACKENDS=ON \
   -DGPU_BACKEND="$GPU_BACKEND" \
   -DAPP_VERSION="$VERSION"
 
 step "Building"
 cmake --build "$BUILD_DIR" -j
+
+# The backends are loaded at runtime, so a missing one would only show when a
+# user presses Start. The x64/sse42 variants are the ones older CPUs need.
+for f in libwhisper.dll ggml.dll ggml-base.dll ggml-cpu-x64.dll \
+         ggml-cpu-sse42.dll ggml-cpu-haswell.dll; do
+  [[ -f "$BIN/$f" ]] || { echo "ERROR: $BIN/$f was not built" >&2; exit 1; }
+done
+if [[ "$GPU_BACKEND" == vulkan && ! -f "$BIN/ggml-vulkan.dll" ]]; then
+  echo "ERROR: $BIN/ggml-vulkan.dll was not built" >&2
+  exit 1
+fi
 
 # --------------------------------------------------------------------- deploy
 step "Bundling Qt and runtime DLLs"

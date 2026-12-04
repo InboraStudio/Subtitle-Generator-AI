@@ -55,6 +55,7 @@ private:
   void finishIfIdle();
   bool confirmCanStart();
   void offerFirstModel();
+  void explainGpuFallback();
 
   SidebarWidget *m_sidebar;
   QStackedWidget *m_stack;

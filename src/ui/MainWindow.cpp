@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "../core/TranscriptionEngine.h"
 #include "../logging/Logger.h"
 #include "Theme.h"
 #include <QApplication>
@@ -56,7 +57,28 @@ MainWindow::MainWindow(QWidget *parent) : QWidget(parent) {
     toggleLogPanel();
 
   LOG_INFO("Subtitle Generator AI v2 started");
+  if (TranscriptionEngine::takeGpuCrashMarker() &&
+      m_settingsPanel->gpuEnabled()) {
+    m_settingsPanel->setGpuEnabled(false);
+    m_settingsPanel->saveSettings();
+    LOG_WARN("The app closed unexpectedly while transcribing on the GPU. "
+             "GPU acceleration has been turned off (Settings > Use GPU).");
+    QTimer::singleShot(400, this, &MainWindow::explainGpuFallback);
+  }
   QTimer::singleShot(600, this, &MainWindow::offerFirstModel);
+}
+
+void MainWindow::explainGpuFallback() {
+  QMessageBox box(this);
+  box.setWindowTitle("Switched to CPU");
+  box.setIcon(QMessageBox::Warning);
+  box.setText("The app closed unexpectedly last time while using your GPU.");
+  box.setInformativeText(
+      "This is usually caused by the graphics driver. GPU acceleration has "
+      "been turned off, so transcription now runs on the CPU (slower, but "
+      "reliable).\n\nAfter updating your graphics driver you can turn it back "
+      "on in Settings > Use GPU.");
+  box.exec();
 }
 
 void MainWindow::offerFirstModel() {
@@ -359,8 +381,10 @@ void MainWindow::onStartProcessing() {
       m_settingsPanel->subtitleFontSize(), m_settingsPanel->subtitleFontColor(),
       m_settingsPanel->subtitleOutlineThickness(),
       m_settingsPanel->subtitleAlignment());
-  for (Job &j : jobs)
+  for (Job &j : jobs) {
     j.translationEndpoint = m_settingsPanel->translationEndpoint();
+    j.useGpu = m_settingsPanel->gpuEnabled();
+  }
 
   m_queue->reset();
   m_progressPanel->reset();

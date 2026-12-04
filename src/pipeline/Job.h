@@ -28,6 +28,7 @@ struct Job {
   bool enableTranslation = false;
   bool embedSubtitles = false;
   bool fastMode = false;
+  bool useGpu = true;
 
   // Subtitle styling options
   QString fontName = "Arial";

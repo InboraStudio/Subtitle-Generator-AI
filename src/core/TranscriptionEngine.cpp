@@ -4,9 +4,12 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QLibrary>
+#include <QMutex>
 #include <QSet>
 #include <QStandardPaths>
 #include <QThread>
+#include <mutex>
 
 #ifdef WHISPER_AVAILABLE
 #include "ggml-backend.h"
@@ -37,8 +40,124 @@ whisper_context *initFromQFile(const QString &path,
   loader.close = [](void *ctx) { static_cast<QFile *>(ctx)->close(); };
   return whisper_init_with_params(&loader, params);
 }
-} // namespace
+
+#ifdef GGML_DYNAMIC_BACKENDS
+// ggml's backends are separate libraries next to the executable (AppImage:
+// usr/lib). Loading them ourselves instead of ggml_backend_load_all() lets
+// the GPU backend stay unloaded when GPU inference is off.
+#ifdef Q_OS_WIN
+const char *kLibPrefix = "ggml-";
+const char *kLibSuffix = ".dll";
+#else
+const char *kLibPrefix = "libggml-";
+const char *kLibSuffix = ".so";
 #endif
+
+QStringList backendDirs() {
+  const QString app = QCoreApplication::applicationDirPath();
+  return {app, QDir::cleanPath(app + "/../lib")};
+}
+
+bool loadBackendFile(const QString &path) {
+  return ggml_backend_load(
+             QDir::toNativeSeparators(path).toUtf8().constData()) != nullptr;
+}
+
+// One ggml-cpu-<variant> library exists per x86 generation (sse42, haswell,
+// skylakex...). Each reports a score: 0 if this CPU lacks its instructions,
+// higher the more of them it uses. Load the best; the others are never run.
+// Returns the chosen file name, or an empty string if none could be loaded.
+QString loadCpuBackend() {
+  static std::once_flag once;
+  static QString chosen;
+  std::call_once(once, [] {
+    int bestScore = 0;
+    QString bestPath;
+    for (const QString &dir : backendDirs()) {
+      const QFileInfoList files = QDir(dir).entryInfoList(
+          {QString("%1cpu-*%2").arg(kLibPrefix, kLibSuffix)}, QDir::Files);
+      for (const QFileInfo &fi : files) {
+        QLibrary lib(fi.absoluteFilePath());
+        if (!lib.load())
+          continue;
+        using ScoreFn = int (*)();
+        auto score = reinterpret_cast<ScoreFn>(lib.resolve("ggml_backend_score"));
+        const int s = score ? score() : 0;
+        lib.unload();
+        if (s > bestScore) {
+          bestScore = s;
+          bestPath = fi.absoluteFilePath();
+        }
+      }
+      if (!bestPath.isEmpty())
+        break;
+    }
+    if (bestPath.isEmpty()) {
+      // Single generic CPU library (no variants built).
+      for (const QString &dir : backendDirs()) {
+        const QString p = dir + "/" + kLibPrefix + "cpu" + kLibSuffix;
+        if (QFileInfo::exists(p)) {
+          bestPath = p;
+          break;
+        }
+      }
+    }
+    if (!bestPath.isEmpty() && loadBackendFile(bestPath))
+      chosen = QFileInfo(bestPath).fileName();
+  });
+  return chosen;
+}
+
+// Loads whichever GPU backend this build shipped. Returns its file name, or an
+// empty string if there is none.
+QString loadGpuBackend() {
+  static std::once_flag once;
+  static QString chosen;
+  std::call_once(once, [] {
+    for (const char *name : {"vulkan", "cuda", "hip"}) {
+      for (const QString &dir : backendDirs()) {
+        const QString p = dir + "/" + kLibPrefix + name + kLibSuffix;
+        if (QFileInfo::exists(p)) {
+          if (loadBackendFile(p))
+            chosen = QFileInfo(p).fileName();
+          return;
+        }
+      }
+    }
+  });
+  return chosen;
+}
+#endif // GGML_DYNAMIC_BACKENDS
+} // namespace
+#endif // WHISPER_AVAILABLE
+
+namespace {
+QString gpuMarkerPath() {
+  return QStandardPaths::writableLocation(
+             QStandardPaths::AppLocalDataLocation) +
+         "/gpu-in-use.marker";
+}
+// Parallel jobs share one marker: it exists while any of them uses the GPU.
+QMutex g_gpuMarkerMutex;
+int g_gpuMarkerUsers = 0;
+} // namespace
+
+bool TranscriptionEngine::takeGpuCrashMarker() {
+  QMutexLocker lock(&g_gpuMarkerMutex);
+  if (g_gpuMarkerUsers > 0 || !QFileInfo::exists(gpuMarkerPath()))
+    return false;
+  QFile::remove(gpuMarkerPath());
+  return true;
+}
+
+void TranscriptionEngine::releaseGpuMarker() {
+  if (!m_holdsGpuMarker)
+    return;
+  m_holdsGpuMarker = false;
+  QMutexLocker lock(&g_gpuMarkerMutex);
+  if (--g_gpuMarkerUsers == 0)
+    QFile::remove(gpuMarkerPath());
+}
 
 TranscriptionEngine::TranscriptionEngine(QObject *parent) : QObject(parent) {}
 
@@ -53,30 +172,66 @@ void TranscriptionEngine::unloadModel() {
     m_ctx = nullptr;
   }
 #endif
+  releaseGpuMarker();
 }
 
-bool TranscriptionEngine::loadModel(const QString &modelPath) {
+bool TranscriptionEngine::loadModel(const QString &modelPath, bool useGpu) {
   unloadModel();
   emit logMessage(
       QString("Loading model: %1").arg(QFileInfo(modelPath).fileName()));
 
 #ifdef WHISPER_AVAILABLE
-  whisper_context_params cparams = whisper_context_default_params();
-  cparams.use_gpu = true;
   if (!QFileInfo::exists(modelPath)) {
     emit logMessage(QString("ERROR: Model file not found: %1").arg(modelPath));
     return false;
   }
+
+  if (useGpu) {
+    // Set before the GPU backend or driver is touched: if the driver crashes
+    // the process, the next start finds the marker and switches to the CPU.
+    QMutexLocker lock(&g_gpuMarkerMutex);
+    if (g_gpuMarkerUsers++ == 0) {
+      QDir().mkpath(QFileInfo(gpuMarkerPath()).absolutePath());
+      QFile marker(gpuMarkerPath());
+      if (marker.open(QIODevice::WriteOnly))
+        marker.write(modelPath.toUtf8());
+    }
+    m_holdsGpuMarker = true;
+  }
+
+#ifdef GGML_DYNAMIC_BACKENDS
+  const QString cpuLib = loadCpuBackend();
+  if (cpuLib.isEmpty()) {
+    emit logMessage("ERROR: No usable CPU backend (ggml-cpu library) found "
+                    "next to the application - reinstall it");
+    releaseGpuMarker();
+    return false;
+  }
+  emit logMessage("CPU backend: " + cpuLib);
+  if (useGpu) {
+    const QString gpuLib = loadGpuBackend();
+    if (!gpuLib.isEmpty())
+      emit logMessage("GPU backend: " + gpuLib);
+  }
+#endif
+
+  whisper_context_params cparams = whisper_context_default_params();
+  cparams.use_gpu = useGpu;
   m_ctx = initFromQFile(modelPath, cparams);
-  if (!m_ctx) {
+  bool gpuFailed = false;
+  if (!m_ctx && useGpu) {
     emit logMessage("Failed to load model - retrying without GPU");
+    gpuFailed = true;
     cparams.use_gpu = false;
     m_ctx = initFromQFile(modelPath, cparams);
   }
   if (!m_ctx) {
     emit logMessage("ERROR: Could not load whisper model");
+    releaseGpuMarker();
     return false;
   }
+  if (!cparams.use_gpu)
+    releaseGpuMarker();
   emit logMessage("Model loaded successfully");
 
   // Report what ggml actually found, not what was requested: users with a
@@ -85,22 +240,27 @@ bool TranscriptionEngine::loadModel(const QString &modelPath) {
   // GPU or iGPU in ggml's order (the Vulkan backend lists discrete cards
   // first), so the name logged is the device actually used.
   QString gpuDevice;
-  for (size_t i = 0; i < ggml_backend_dev_count(); ++i) {
-    ggml_backend_dev_t dev = ggml_backend_dev_get(i);
-    const auto type = ggml_backend_dev_type(dev);
-    if (type == GGML_BACKEND_DEVICE_TYPE_GPU ||
-        type == GGML_BACKEND_DEVICE_TYPE_IGPU) {
-      gpuDevice = QString("%1 (%2)").arg(
-          QString::fromUtf8(ggml_backend_dev_description(dev)),
-          QString::fromUtf8(ggml_backend_dev_name(dev)));
-      break;
+  if (cparams.use_gpu) {
+    for (size_t i = 0; i < ggml_backend_dev_count(); ++i) {
+      ggml_backend_dev_t dev = ggml_backend_dev_get(i);
+      const auto type = ggml_backend_dev_type(dev);
+      if (type == GGML_BACKEND_DEVICE_TYPE_GPU ||
+          type == GGML_BACKEND_DEVICE_TYPE_IGPU) {
+        gpuDevice = QString("%1 (%2)").arg(
+            QString::fromUtf8(ggml_backend_dev_description(dev)),
+            QString::fromUtf8(ggml_backend_dev_name(dev)));
+        break;
+      }
     }
   }
-  if (!cparams.use_gpu) {
+  if (!useGpu) {
+    emit logMessage("Inference: CPU (GPU turned off in Settings)");
+  } else if (gpuFailed) {
     emit logMessage("Inference: CPU (GPU initialisation failed)");
   } else if (!gpuDevice.isEmpty()) {
     emit logMessage("Inference: GPU - " + gpuDevice);
   } else {
+    releaseGpuMarker();
 #if defined(GPU_BACKEND_CUDA) || defined(GPU_BACKEND_VULKAN) ||                \
     defined(GPU_BACKEND_HIP) || defined(__APPLE__)
     emit logMessage("Inference: CPU (no compatible GPU found - update your "
@@ -111,6 +271,7 @@ bool TranscriptionEngine::loadModel(const QString &modelPath) {
   }
   return true;
 #else
+  Q_UNUSED(useGpu);
   emit logMessage("WARNING: whisper.cpp not compiled in - using stub output");
   m_ctx = reinterpret_cast<void *>(0x1);
   return true;

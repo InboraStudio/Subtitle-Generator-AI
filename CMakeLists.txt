@@ -173,6 +173,34 @@ if(USE_BUNDLED_WHISPER AND NOT EXISTS "${_whisper_dir}/CMakeLists.txt")
     file(REMOVE_RECURSE "${_whisper_tmp}")
 endif()
 
+# Portable CPU code: ggml is built as shared libraries with one CPU backend
+# per x86 generation (SSE4.2, AVX, AVX2, AVX-512...). The app loads the best
+# one the user's processor supports at runtime (TranscriptionEngine), so it
+# neither crashes with "illegal instruction" on older CPUs nor gives up AVX2
+# speed on newer ones. The GPU backend becomes a separate library too, which
+# the app loads only when GPU inference is enabled. Apple builds stay static
+# (one CPU per architecture, Metal built in).
+if(NOT APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|x64)$")
+    set(_dynamic_backends_default ON)
+else()
+    set(_dynamic_backends_default OFF)
+endif()
+option(GGML_DYNAMIC_BACKENDS
+    "Build ggml backends as runtime-loaded libraries with all x86 CPU variants"
+    ${_dynamic_backends_default})
+if(GGML_DYNAMIC_BACKENDS AND USE_BUNDLED_WHISPER)
+    set(BUILD_SHARED_LIBS ON CACHE BOOL "" FORCE)
+    set(GGML_BACKEND_DL ON CACHE BOOL "" FORCE)
+    set(GGML_CPU_ALL_VARIANTS ON CACHE BOOL "" FORCE)
+    set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+    message(STATUS "ggml: dynamic backends, all x86 CPU variants")
+endif()
+
+# whisper/ggml libraries and the backend modules must sit next to the exe:
+# that is where Windows finds DLLs and where the app looks for backends.
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
 if(USE_BUNDLED_WHISPER)
     set(WHISPER_BUILD_TESTS OFF CACHE BOOL "Disable whisper tests" FORCE)
     set(WHISPER_BUILD_EXAMPLES OFF CACHE BOOL "Disable whisper examples" FORCE)
@@ -256,6 +284,9 @@ if(WHISPER_AVAILABLE)
         target_link_libraries(SubtitleGeneratorAI PRIVATE ${WHISPER_LIB})
     endif()
     target_compile_definitions(SubtitleGeneratorAI PRIVATE WHISPER_AVAILABLE)
+    if(GGML_DYNAMIC_BACKENDS AND USE_BUNDLED_WHISPER)
+        target_compile_definitions(SubtitleGeneratorAI PRIVATE GGML_DYNAMIC_BACKENDS)
+    endif()
 endif()
 
 if(WIN32)
