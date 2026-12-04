@@ -3,6 +3,24 @@
 All notable changes to Subtitle Generator AI. The release workflow copies the
 section for each tag into the GitHub release notes.
 
+## [2.2.2] - 2026-12-05
+
+### Fixed
+- **The app closed right after "Extracting audio" (5%)** on some PCs, as soon
+  as the Whisper model started loading. Two causes are fixed:
+  - **Older or low-power CPUs** without AVX2 (Intel before 2013, many Pentium,
+    Celeron and Atom chips) hit an "illegal instruction". Windows and Linux
+    builds now ship a version of the AI engine for every CPU generation, from
+    SSE4.2 to AVX-512, and load the fastest one the processor supports. The log
+    shows which one (`CPU backend: ggml-cpu-…`).
+  - **A faulty graphics driver** could crash the app while setting up the GPU.
+    If that happens, the next start switches to the CPU automatically and says
+    so.
+
+### New
+- **Use GPU** switch in Settings. Turn it off to always transcribe on the CPU;
+  the GPU driver is then not loaded at all.
+
 ## [2.2.1] - 2026-12-03
 
 ### Fixed
